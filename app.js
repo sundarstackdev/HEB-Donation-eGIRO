@@ -8,7 +8,15 @@ const SERVICES = {
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const BANKS = ['DBS / POSB', 'OCBC', 'UOB', 'Standard Chartered', 'Maybank', 'Citibank', 'HSBC'];
 const D = { category: 'Donation', service: 'Donation Collections - General', amount: '', name: '', email: '', mobile: '', office: '', nric: '', block: '', unit: '', street: '', country: 'Singapore', postal: '', remark: '' };
-const E = { amount: '', day: 5, end: '', bank: '', segment: 'Retail', status: '', ref: '', rcpt: '' };
+const E = { amount: '', day: 5, end: '', bank: '', segment: 'Savings', status: '', ref: '', rcpt: '' };
+/* Admin setting: when loginAboveLimit is on, guests can donate up to guestMaxAmount;
+   anything above needs sign in. When it is off, any amount can be donated as a guest. */
+const ADMIN = { guestMaxAmount: 10, loginAboveLimit: true };
+try { const v = localStorage.getItem('loginAboveLimit'); if (v !== null) ADMIN.loginAboveLimit = v === '1'; } catch (e) { }
+let USER = null; // signed-in donor (demo, kept in memory only)
+let afterLogin = null; // where to continue once the donor has signed in
+const needsLogin = amount => ADMIN.loginAboveLimit && !USER && +amount > ADMIN.guestMaxAmount;
+const requireLogin = next => { afterLogin = next; go('/login'); };
 const sgd = n => 'SGD ' + Number(n).toFixed(2);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ref = p => p + '-' + Date.now().toString().slice(-8);
@@ -29,14 +37,17 @@ function viewDonation() {
   const phone = (id, label, req) => `<div class="f"><label>${label}${req ? '<i>*</i>' : ''}</label><div class="ig" id="g_${id}"><span>+65</span><input id="${id}" inputmode="numeric" maxlength="8" placeholder="${label}" value="${esc(D[id])}"></div><div class="err">Enter a valid 8-digit number</div></div>`;
   app.innerHTML = `
   <button class="back" onclick="go('/')">← Back to Home</button>
-  <div class="card"><h1>Make a Donation</h1><p class="sub">Your generous contribution supports temple services and community programs.</p></div>
+  <div class="card"><div class="head-row"><h1>Make a Donation</h1>
+    <label class="switch" title="Admin setting (demo)"><input type="checkbox" id="login_toggle" ${ADMIN.loginAboveLimit ? 'checked' : ''}><span class="track"></span><span id="login_mode">${ADMIN.loginAboveLimit ? 'With Sign-in' : 'Without Sign-in'}</span></label></div>
+    <p class="sub">Your generous contribution supports temple services and community programs.</p></div>
   <div class="card"><h2>Donation Type</h2><div class="grid">
     <div class="f"><label>Donation Category<i>*</i></label><select id="category">${Object.keys(SERVICES).map(c => `<option ${c === D.category ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
     <div class="f"><label>Donation Service<i>*</i></label><select id="service">${SERVICES[D.category].map(s => `<option ${s === D.service ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
   </div><div style="height:24px"></div></div>
   <div class="card"><h2>Donation Amount</h2>
-    <div class="quick">${[50, 100, 200, 500].map(a => `<button type="button" class="chip" data-a="${a}">SGD ${a}</button>`).join('')}</div>
+    <div class="quick">${[10, 50, 100, 200, 500].map(a => `<button type="button" class="chip" data-a="${a}">SGD ${a}</button>`).join('')}</div>
     <div class="f"><label>Enter your amount (Minimum SGD 0.01)<i>*</i></label><div class="ig" id="g_amount"><span>SGD</span><input id="amount" type="number" min="0.01" step="0.01" placeholder="Amount" value="${esc(D.amount)}"></div><div class="err">Enter an amount of at least SGD 0.01</div></div>
+    <div class="note" id="limit_note" style="margin:12px 0 0;${!USER && ADMIN.loginAboveLimit ? '' : 'display:none'}">Donate up to ${sgd(ADMIN.guestMaxAmount)} as a guest. For amounts above ${sgd(ADMIN.guestMaxAmount)}, you will be asked to sign in.</div>
   </div>
   <div class="card"><h2>Personal Details</h2><div class="grid">
     ${f('name', 'Name', 1, 'Name')}${f('email', 'Email ID', 1, 'Email Address', 'type="email"')}
@@ -45,8 +56,17 @@ function viewDonation() {
     ${f('unit', 'Unit', 0, 'Unit')}${f('street', 'Street', 0, 'Street')}
     ${f('country', 'Country', 0, 'Country')}${f('postal', 'Postal Code', 0, 'Postal Code')}
   </div><div class="f"><label for="remark">Remark</label><textarea id="remark" placeholder="Remark">${esc(D.remark)}</textarea></div></div>
-  <div class="card"><div class="terms">Terms and Conditions</div><div class="terms-box">No specific terms defined for this service.</div></div>
-  <div class="card"><button class="btn" id="proceed">Proceed to Payment</button></div>`;
+  <div class="card"><div class="terms">Terms and Conditions</div><div class="terms-box" id="t_status">${D.termsAccepted ? '✓ You have read and accepted the Terms and Conditions.' : 'Please read the Terms and Conditions before you proceed to payment.'}</div>
+    <button type="button" class="btn ghost" id="t_view" style="margin-top:12px">View Terms and Conditions</button></div>
+  <div class="card" id="proceed_card" style="${D.termsAccepted ? '' : 'display:none'}"><button class="btn" id="proceed">Proceed to Payment</button></div>`;
+
+  $('#t_view').onclick = openTerms;
+  $('#login_toggle').onchange = e => {
+    ADMIN.loginAboveLimit = e.target.checked;
+    try { localStorage.setItem('loginAboveLimit', ADMIN.loginAboveLimit ? '1' : '0'); } catch (err) { }
+    $('#limit_note').style.display = !USER && ADMIN.loginAboveLimit ? '' : 'none';
+    $('#login_mode').textContent = ADMIN.loginAboveLimit ? 'With Sign-in' : 'Without Sign-in';
+  };
 
   $('#category').onchange = e => { D.category = e.target.value; D.service = SERVICES[D.category][0]; viewDonation(); };
   $('#service').onchange = e => { D.service = e.target.value; };
@@ -67,8 +87,64 @@ function viewDonation() {
     ];
     if (results.some(Boolean)) { $('.bad').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
     E.amount = D.amount;
+    if (needsLogin(D.amount)) return requireLogin(openChoice);
     openChoice();
   };
+}
+
+/* ---------- Terms and Conditions popup: Continue unlocks "Proceed to Payment" ---------- */
+const TERMS = [
+  'All donations are voluntary and are used to support temple services, maintenance and community programmes of the Hindu Endowments Board (HEB).',
+  'Donations are non-refundable once the payment is successful, except where a duplicate or wrong payment is proven.',
+  'An official receipt will be sent to the email address you provide. Please make sure your email and contact details are correct.',
+  'For recurring donations by eGIRO, the monthly amount is debited on the chosen day until the end month, or until you cancel the permission at your bank.',
+  'Your personal details are used only to process this donation and issue receipts, in line with the HEB Privacy Policy.',
+  'HEB may contact you about this donation if any information needs to be verified.',
+];
+function openTerms() {
+  showModal(`<h3>Terms and Conditions</h3><p class="sub" style="margin-bottom:12px">${esc(D.service)}</p>
+  <div class="terms-box" style="max-height:320px;overflow:auto;font-style:normal"><ol style="margin:0;padding-left:18px">${TERMS.map(t => `<li style="margin-bottom:8px">${t}</li>`).join('')}</ol></div>
+  <button class="btn" id="t_continue" style="margin-top:16px">Continue</button>`);
+  $('#t_continue').onclick = () => {
+    D.termsAccepted = true;
+    closeModal();
+    $('#t_status').textContent = '✓ You have read and accepted the Terms and Conditions.';
+    $('#proceed_card').style.display = '';
+    $('#proceed_card').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+}
+
+/* ---------- Sign in (required for donations above the guest limit) ---------- */
+function viewLogin() {
+  if (USER || !afterLogin) return go('/');
+  app.innerHTML = `
+  <button class="back" onclick="cancelLogin()">← Back to donation</button>
+  <div class="card" style="max-width:460px;margin:0 auto">
+    <h1>Sign In</h1>
+    <p class="sub" style="margin-bottom:16px">Your donation of <b>${sgd(D.amount)}</b> is above the guest limit of ${sgd(ADMIN.guestMaxAmount)}. Please sign in to continue. Your donation details are saved.</p>
+    <div class="f"><label for="l_email">Email ID<i>*</i></label><input id="l_email" type="email" placeholder="Email Address" value="${esc(D.email)}"><div class="err">Enter a valid email</div></div>
+    <div class="f"><label for="l_pwd">Password<i>*</i></label><input id="l_pwd" type="password" placeholder="Password"><div class="err">Password is required</div></div>
+    <button class="btn" id="l_go">Sign In &amp; Continue</button>
+    <p class="sub center" style="margin-top:12px">New here? <a href="#/login" onclick="return false">Register</a> (demo) · or <a href="#/" onclick="cancelLogin();return false">change the amount to ${sgd(ADMIN.guestMaxAmount)} or less</a> to donate as a guest.</p>
+  </div>`;
+  $('#l_go').onclick = () => {
+    const email = $('#l_email').value.trim(), pwd = $('#l_pwd').value;
+    const badEmail = !/^\S+@\S+\.\S+$/.test(email);
+    $('#l_email').classList.toggle('bad', badEmail);
+    $('#l_pwd').classList.toggle('bad', !pwd);
+    if (badEmail || !pwd) return;
+    USER = { email, name: D.name || email.split('@')[0] };
+    renderNav();
+    const next = afterLogin; afterLogin = null;
+    go('/'); setTimeout(next, 50); // back to the form, then reopen the step the donor was on
+  };
+}
+window.cancelLogin = () => { afterLogin = null; go('/'); };
+function renderNav() {
+  const signIn = [...document.querySelectorAll('nav a')].find(a => a.dataset.signin || a.textContent === 'Sign In');
+  if (!signIn) return;
+  signIn.dataset.signin = '1';
+  signIn.textContent = USER ? `Hi, ${USER.name}` : 'Sign In';
 }
 
 /* ---------- Popup 1: choose payment type ---------- */
@@ -97,7 +173,7 @@ function openEgiro() {
     <div class="f"><label>Amount per month<i>*</i></label><div class="ig"><span>SGD</span><input id="e_amt" type="text" inputmode="decimal" autocomplete="off" placeholder="Enter amount" value="${esc(E.amount)}"></div></div>
     <div class="f"><label>Debit on day<i>*</i></label><select id="e_day">${Array.from({ length: 28 }, (_, i) => `<option value="${i + 1}" ${E.day === i + 1 ? 'selected' : ''}>${ord(i + 1)} of each month</option>`).join('')}</select></div>
     <div class="f"><label>Until (end month &amp; year)<i>*</i></label><div class="ym"><select id="e_em">${MONTHS.map((m, i) => `<option value="${i + 1}" ${+E.end.slice(5) === i + 1 ? 'selected' : ''}>${m}</option>`).join('')}</select><select id="e_ey">${years.map(y => `<option ${+E.end.slice(0, 4) === y ? 'selected' : ''}>${y}</option>`).join('')}</select></div><div class="err" id="e_eerr">End date must be in the future</div></div>
-    <div class="f"><label>Account type<i>*</i></label><select id="e_seg"><option ${E.segment === 'Retail' ? 'selected' : ''}>Retail</option><option ${E.segment === 'Corporate' ? 'selected' : ''}>Corporate</option></select></div>
+    <div class="f"><label>Account type<i>*</i></label><select id="e_seg"><option ${E.segment === 'Savings' ? 'selected' : ''}>Savings</option><option ${E.segment === 'Current' ? 'selected' : ''}>Current</option></select></div>
   </div>
   <div class="f"><label>Your bank<i>*</i></label><select id="e_bank"><option value="">Select your bank</option>${BANKS.map(b => `<option ${E.bank === b ? 'selected' : ''}>${b}</option>`).join('')}</select><div class="err">Please select your bank</div></div>
   <div class="note">• Maximum per debit is capped at your monthly amount.<br>• First debit is on the next due date after approval.<br>• You can cancel anytime from your bank.</div>
@@ -118,6 +194,8 @@ function openEgiro() {
     const ok = $('#e_c1').checked && $('#e_c2').checked;
     $('#e_cerr').style.display = ok ? 'none' : 'block';
     if (!E.bank || !ok || !(+E.amount > 0) || !endOk) return;
+    // the monthly amount can be raised here, so check the guest limit again
+    if (needsLogin(E.amount)) { closeModal(); return requireLogin(openEgiro); }
     closeModal(); E.ref = ref('EG'); go('/bank');
   };
 }
@@ -126,7 +204,11 @@ function openEgiro() {
 function summary() {
   return `<table class="sum"><tr><td>Service</td><td>${esc(D.service)}</td></tr><tr><td>Donor</td><td>${esc(D.name)}</td></tr><tr><td>Email</td><td>${esc(D.email)}</td></tr><tr class="t"><td>Total</td><td>${sgd(D.amount)}</td></tr></table>`;
 }
-function guard() { if (!D.amount || !D.name) { go('/'); return false; } return true; }
+function guard() {
+  if (!D.amount || !D.name) { go('/'); return false; }
+  if (needsLogin(D.amount)) { requireLogin(() => go('/payment')); return false; }
+  return true;
+}
 const stepper = n => `<div class="steps"><div class="${n > 1 ? 'done' : 'on'}" data-n="1">Details</div><div class="${n === 2 ? 'on' : ''}" data-n="2">Payment</div><div data-n="3">Done</div></div>`;
 let method = 'PayNow';
 function viewPayment() {
@@ -200,7 +282,7 @@ function viewBank() {
   $('#login').onclick = () => {
     $('#bk').innerHTML = `<h3 style="margin-top:0">Step B: Approve direct debit</h3>
     <table class="sum"><tr><td>Billing organisation</td><td>HEB - Sri Sivan Temple</td></tr><tr><td>Reference</td><td>${E.ref}</td></tr><tr><td>Maximum per debit</td><td>${sgd(E.amount)}</td></tr><tr><td>Valid from / to</td><td>${fmt(start)} - ${fmt(end)}</td></tr></table><br>
-    <div class="f"><label>Debit from account</label><select><option>Savings ···· 1234</option><option>Current ···· 5678</option></select></div>
+    <div class="f"><label>Debit from account</label><select><option ${E.segment === 'Savings' ? 'selected' : ''}>Savings ···· 1234</option><option ${E.segment === 'Current' ? 'selected' : ''}>Current ···· 5678</option></select></div>
     <div style="display:flex;gap:10px"><button class="btn ghost" id="rej">Reject</button><button class="btn" id="apr">Approve</button></div>`;
     $('#apr').onclick = () => { E.status = 'ACTIVE'; go('/egiro-return'); };
     $('#rej').onclick = () => { E.status = 'REJECTED'; go('/egiro-return'); };
@@ -224,13 +306,13 @@ function viewReturn() {
 }
 window.retryEgiro = () => { E.status = ''; go('/'); setTimeout(openEgiro, 50); };
 window.resetAll = () => {
-  Object.assign(D, { amount: '', name: '', email: '', mobile: '', office: '', nric: '', block: '', unit: '', street: '', postal: '', remark: '' });
+  Object.assign(D, { amount: '', name: '', email: '', mobile: '', office: '', nric: '', block: '', unit: '', street: '', postal: '', remark: '', termsAccepted: false });
   E.end = ''; E.status = ''; go('/');
 };
 window.go = go;
 
 /* ---------- router ---------- */
-const routes = { '/': viewDonation, '/payment': viewPayment, '/paynow': viewPayNow, '/enets': viewEnets, '/success': viewSuccess, '/bank': viewBank, '/egiro-return': viewReturn };
+const routes = { '/': viewDonation, '/login': viewLogin, '/payment': viewPayment, '/paynow': viewPayNow, '/enets': viewEnets, '/success': viewSuccess, '/bank': viewBank, '/egiro-return': viewReturn };
 function route() { closeModal(); const p = location.hash.slice(1) || '/'; (routes[p] || viewDonation)(); window.scrollTo(0, 0); }
 window.addEventListener('hashchange', route);
 route();
