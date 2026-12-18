@@ -98,7 +98,7 @@ footer p{margin:0 0 14px;font-size:13px;color:#ccc}
 .tl li{padding:8px 0 8px 28px;position:relative;font-size:13px;color:#999}
 .tl li:before{content:"○";position:absolute;left:4px}
 .tl li.d{color:var(--ink)}.tl li.d:before{content:"●";color:var(--ok)}
-@media(max-width:720px){.nav{padding:0 14px}nav{display:none}.grid,.pm,.fcols{grid-template-columns:1fr}.fbot{flex-direction:column;gap:8px}footer{padding:24px 18px}}
+@media(max-width:720px){.nav{padding:0 14px}.grid,.pm,.fcols{grid-template-columns:1fr}.fbot{flex-direction:column;gap:8px}footer{padding:24px 18px}}
 
 .done-card{max-width:520px;margin:28px auto;background:#fff;border-radius:14px;box-shadow:0 10px 40px rgba(0,0,0,.12);overflow:hidden;animation:pop .35s ease}
 @keyframes pop{from{opacity:0;transform:translateY(16px) scale(.98)}to{opacity:1;transform:none}}
@@ -146,3 +146,19 @@ footer p{margin:0 0 14px;font-size:13px;color:#ccc}
 .otp-to b{color:var(--ink)}
 .otp-to a,#g_resend a{color:var(--brand);cursor:pointer;text-decoration:underline}
 input.otp{letter-spacing:10px;font-size:20px;text-align:center;font-weight:600}
+
+/* ---------- Mobile / tablet header: hamburger + dropdown menu ---------- */
+.menu-btn{display:none;width:42px;height:42px;border:0;background:none;cursor:pointer;flex-direction:column;justify-content:center;align-items:center;gap:5px;padding:0}
+.menu-btn span{display:block;width:24px;height:2px;background:#fff;border-radius:2px;transition:transform .2s,opacity .2s}
+header.open .menu-btn span:nth-child(1){transform:translateY(7px) rotate(45deg)}
+header.open .menu-btn span:nth-child(2){opacity:0}
+header.open .menu-btn span:nth-child(3){transform:translateY(-7px) rotate(-45deg)}
+@media(max-width:1180px){
+  header{height:72px}
+  .logo{height:50px}
+  .menu-btn{display:flex}
+  nav{display:none;position:absolute;top:100%;left:0;right:0;flex-direction:column;align-items:stretch;gap:0;background:var(--brand-d);box-shadow:0 6px 12px rgba(0,0,0,.25);max-height:calc(100vh - 72px);overflow:auto}
+  header.open nav{display:flex}
+  nav a{padding:14px 20px;font-size:14px;border-top:1px solid rgba(255,255,255,.15)}
+  nav a:hover{background:rgba(0,0,0,.12)}
+}

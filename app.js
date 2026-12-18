@@ -302,6 +302,12 @@ function openChoice(proceed = false) {
   $('#onetime').onclick = () => pick('onetime');
   $('#recurring').onclick = () => pick('recurring');
 }
+/* Mobile header: hamburger opens/closes the menu; any menu click closes it */
+const headerEl = document.querySelector('header'), menuBtn = document.getElementById('menu_btn');
+const setMenu = open => { headerEl.classList.toggle('open', open); menuBtn.setAttribute('aria-expanded', String(open)); };
+menuBtn.onclick = () => setMenu(!headerEl.classList.contains('open'));
+document.getElementById('main_nav').addEventListener('click', e => { if (e.target.closest('a')) setMenu(false); });
+document.addEventListener('click', e => { if (!headerEl.contains(e.target)) setMenu(false); });
 document.getElementById('nav_donation').onclick = e => {
   e.preventDefault();
   if ((location.hash.slice(1) || '/') === '/') { collect(); openChoice(); }
@@ -457,7 +463,7 @@ window.go = go;
 
 /* ---------- router ---------- */
 const routes = { '/': viewDonation, '/details': viewDetails, '/login': viewLogin, '/payment': viewPayment, '/paynow': viewPayNow, '/enets': viewEnets, '/success': viewSuccess, '/bank': viewBank, '/egiro-return': viewReturn };
-function route() { closeModal(); save(); const p = location.hash.slice(1) || '/'; (routes[p] || viewDonation)(); window.scrollTo(0, 0); }
+function route() { closeModal(); setMenu(false); save(); const p = location.hash.slice(1) || '/'; (routes[p] || viewDonation)(); window.scrollTo(0, 0); }
 window.addEventListener('hashchange', route);
 renderNav();
 route();
