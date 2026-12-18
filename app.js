@@ -67,20 +67,13 @@ function viewDonation() {
   $('#service').onchange = e => { D.service = e.target.value; save(); };
   const amt = $('#amount');
   const sync = () => document.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c.dataset.a === String(amt.value)));
-  // amount above the guest limit -> ask to sign in; at or below -> carry on silently.
-  // Runs while typing (after a short pause), on leaving the box and on the quick-amount buttons.
-  let asked = '', timer;
-  const checkLimit = () => {
-    clearTimeout(timer); collect();
-    if (!needsLogin(D.amount)) { asked = ''; return; }
-    if (D.amount !== asked && !modal.innerHTML) { asked = D.amount; askLogin(); }
-  };
-  document.querySelectorAll('.chip').forEach(c => { c.onclick = () => { amt.value = c.dataset.a; sync(); checkLimit(); }; });
-  amt.oninput = () => { sync(); $('#g_amount').classList.remove('bad'); clearTimeout(timer); timer = setTimeout(checkLimit, 700); };
-  amt.onchange = checkLimit; sync();
+  document.querySelectorAll('.chip').forEach(c => { c.onclick = () => { amt.value = c.dataset.a; sync(); collect(); }; });
+  amt.oninput = () => { sync(); $('#g_amount').classList.remove('bad'); };
+  amt.onchange = collect; sync();
 
+  // the amount is checked only when Next is clicked
   $('#next').onclick = () => {
-    clearTimeout(timer); collect();
+    collect();
     if (!amountOk()) { $('#g_amount').classList.add('bad'); return amt.focus(); }
     E.amount = D.amount;
     if (needsLogin(D.amount)) return askLogin(); // above the limit: sign in first
