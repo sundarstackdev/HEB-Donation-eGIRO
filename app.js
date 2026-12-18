@@ -7,16 +7,27 @@ const SERVICES = {
 };
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const BANKS = ['DBS / POSB', 'OCBC', 'UOB', 'Standard Chartered', 'Maybank', 'Citibank', 'HSBC'];
-const D = { category: 'Donation', service: 'Donation Collections - General', amount: '', name: '', email: '', mobile: '', office: '', nric: '', block: '', unit: '', street: '', country: 'Singapore', postal: '', remark: '' };
+const D = { mode: '', category: 'Donation', service: 'Donation Collections - General', amount: '', name: '', email: '', mobile: '', office: '', nric: '', block: '', unit: '', street: '', country: 'Singapore', postal: '', remark: '' };
 const E = { amount: '', day: 5, end: '', bank: '', segment: 'Savings', status: '', ref: '', rcpt: '' };
-/* Admin setting: when loginAboveLimit is on, guests can donate up to guestMaxAmount;
-   anything above needs sign in. When it is off, any amount can be donated as a guest. */
-const ADMIN = { guestMaxAmount: 10, loginAboveLimit: true };
-try { const v = localStorage.getItem('loginAboveLimit'); if (v !== null) ADMIN.loginAboveLimit = v === '1'; } catch (e) { }
-let USER = null; // signed-in donor (demo, kept in memory only)
-let afterLogin = null; // where to continue once the donor has signed in
-const needsLogin = amount => ADMIN.loginAboveLimit && !USER && +amount > ADMIN.guestMaxAmount;
-const requireLogin = next => { afterLogin = next; go('/login'); };
+/* Master setting: guests can donate up to guestMaxAmount; anything above needs sign in. */
+const ADMIN = { guestMaxAmount: 10 };
+try { localStorage.removeItem('loginAboveLimit'); } catch (e) { } // clear the old demo switch value
+let USER = null; // signed-in donor (demo)
+let afterLogin = null; // step to resume once the donor has signed in: 'form' | 'payment' | 'egiro'
+/* Keep the donor's choices across the sign-in round trip (survives a page reload too). */
+const STORE = 'heb_donation';
+const save = () => { try { sessionStorage.setItem(STORE, JSON.stringify({ D, E, USER, afterLogin })); } catch (e) { } };
+try {
+  const s = JSON.parse(sessionStorage.getItem(STORE) || 'null');
+  if (s) { Object.assign(D, s.D); Object.assign(E, s.E); USER = s.USER || null; afterLogin = s.afterLogin || null; }
+} catch (e) { }
+window.addEventListener('beforeunload', save);
+const needsLogin = amount => !USER && +amount > ADMIN.guestMaxAmount;
+const requireLogin = next => { afterLogin = next; save(); go('/login'); };
+const FIELDS = ['amount', 'name', 'email', 'mobile', 'office', 'nric', 'block', 'unit', 'street', 'country', 'postal', 'remark'];
+/* Copy what is typed on the donation form into D (no validation). */
+function collect() { FIELDS.forEach(k => { const el = document.getElementById(k); if (el) D[k] = el.value.trim(); }); save(); }
+const MODE_LABEL = { onetime: 'One-time donation', recurring: 'Recurring donation by eGIRO' };
 const sgd = n => 'SGD ' + Number(n).toFixed(2);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ref = p => p + '-' + Date.now().toString().slice(-8);
@@ -31,15 +42,15 @@ const tick = (ok = true) => ok
   : `<svg class="tick warn" viewBox="0 0 52 52"><circle class="tc" cx="26" cy="26" r="24"/><path class="tp" d="M26 14v16M26 37v1"/></svg>`;
 const rows = list => `<dl class="rows">${list.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
 
-/* ---------- Donation form ---------- */
+/* ---------- Step 1: donation type + amount (the guest-limit check happens here) ---------- */
+const stepBar = n => `<div class="steps"><div class="${n > 1 ? 'done' : 'on'}" data-n="1">Donation</div><div class="${n === 2 ? 'on' : ''}" data-n="2">Your Details</div><div data-n="3">Payment</div></div>`;
+const amountOk = () => parseFloat(D.amount) >= 0.01;
 function viewDonation() {
-  const f = (id, label, req, ph, extra = '') => `<div class="f"><label for="${id}">${label}${req ? '<i>*</i>' : ''}</label><input id="${id}" placeholder="${ph}" value="${esc(D[id])}" ${extra}><div class="err">${id === 'name' ? 'Name is required' : 'Enter a valid email'}</div></div>`;
-  const phone = (id, label, req) => `<div class="f"><label>${label}${req ? '<i>*</i>' : ''}</label><div class="ig" id="g_${id}"><span>+65</span><input id="${id}" inputmode="numeric" maxlength="8" placeholder="${label}" value="${esc(D[id])}"></div><div class="err">Enter a valid 8-digit number</div></div>`;
   app.innerHTML = `
-  <button class="back" onclick="go('/')">← Back to Home</button>
-  <div class="card"><div class="head-row"><h1>Make a Donation</h1>
-    <label class="switch" title="Admin setting (demo)"><input type="checkbox" id="login_toggle" ${ADMIN.loginAboveLimit ? 'checked' : ''}><span class="track"></span><span id="login_mode">${ADMIN.loginAboveLimit ? 'With Sign-in' : 'Without Sign-in'}</span></label></div>
-    <p class="sub">Your generous contribution supports temple services and community programs.</p></div>
+  <button class="back" onclick="go('/')">← Back to Home</button>${stepBar(1)}
+  <div class="card"><h1>Make a Donation</h1>
+    <p class="sub">Your generous contribution supports temple services and community programs.</p>
+    ${D.mode ? `<div class="mode-row">Payment type: <b>${MODE_LABEL[D.mode]}</b> · <a id="mode_change">Change</a></div>` : ''}</div>
   <div class="card"><h2>Donation Type</h2><div class="grid">
     <div class="f"><label>Donation Category<i>*</i></label><select id="category">${Object.keys(SERVICES).map(c => `<option ${c === D.category ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
     <div class="f"><label>Donation Service<i>*</i></label><select id="service">${SERVICES[D.category].map(s => `<option ${s === D.service ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
@@ -47,8 +58,48 @@ function viewDonation() {
   <div class="card"><h2>Donation Amount</h2>
     <div class="quick">${[10, 50, 100, 200, 500].map(a => `<button type="button" class="chip" data-a="${a}">SGD ${a}</button>`).join('')}</div>
     <div class="f"><label>Enter your amount (Minimum SGD 0.01)<i>*</i></label><div class="ig" id="g_amount"><span>SGD</span><input id="amount" type="number" min="0.01" step="0.01" placeholder="Amount" value="${esc(D.amount)}"></div><div class="err">Enter an amount of at least SGD 0.01</div></div>
-    <div class="note" id="limit_note" style="margin:12px 0 0;${!USER && ADMIN.loginAboveLimit ? '' : 'display:none'}">Donate up to ${sgd(ADMIN.guestMaxAmount)} as a guest. For amounts above ${sgd(ADMIN.guestMaxAmount)}, you will be asked to sign in.</div>
+    <div class="note" id="limit_note" style="margin:12px 0 0">Donate up to ${sgd(ADMIN.guestMaxAmount)} as a guest. For amounts above ${sgd(ADMIN.guestMaxAmount)}, you will be asked to sign in.</div>
   </div>
+  <div class="card"><button class="btn" id="next">Next</button></div>`;
+
+  if ($('#mode_change')) $('#mode_change').onclick = () => { collect(); openChoice(); };
+  $('#category').onchange = e => { collect(); D.category = e.target.value; D.service = SERVICES[D.category][0]; viewDonation(); };
+  $('#service').onchange = e => { D.service = e.target.value; save(); };
+  const amt = $('#amount');
+  const sync = () => document.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c.dataset.a === String(amt.value)));
+  // amount above the guest limit -> ask to sign in; at or below -> carry on silently.
+  // Runs while typing (after a short pause), on leaving the box and on the quick-amount buttons.
+  let asked = '', timer;
+  const checkLimit = () => {
+    clearTimeout(timer); collect();
+    if (!needsLogin(D.amount)) { asked = ''; return; }
+    if (D.amount !== asked && !modal.innerHTML) { asked = D.amount; askLogin(); }
+  };
+  document.querySelectorAll('.chip').forEach(c => { c.onclick = () => { amt.value = c.dataset.a; sync(); checkLimit(); }; });
+  amt.oninput = () => { sync(); $('#g_amount').classList.remove('bad'); clearTimeout(timer); timer = setTimeout(checkLimit, 700); };
+  amt.onchange = checkLimit; sync();
+
+  $('#next').onclick = () => {
+    clearTimeout(timer); collect();
+    if (!amountOk()) { $('#g_amount').classList.add('bad'); return amt.focus(); }
+    E.amount = D.amount;
+    if (needsLogin(D.amount)) return askLogin(); // above the limit: sign in first
+    go('/details');                              // at or below the limit (or signed in): next form
+  };
+}
+
+/* ---------- Step 2: personal details + terms ---------- */
+function viewDetails() {
+  if (!amountOk()) return go('/');
+  if (needsLogin(D.amount)) { go('/'); return setTimeout(askLogin, 50); }
+  // terms must be accepted every time this form opens: "View Terms" first, "Proceed to Payment" only after Continue
+  D.termsAccepted = false; save();
+  const f = (id, label, req, ph, extra = '') => `<div class="f"><label for="${id}">${label}${req ? '<i>*</i>' : ''}</label><input id="${id}" placeholder="${ph}" value="${esc(D[id])}" ${extra}><div class="err">${id === 'name' ? 'Name is required' : 'Enter a valid email'}</div></div>`;
+  const phone = (id, label, req) => `<div class="f"><label>${label}${req ? '<i>*</i>' : ''}</label><div class="ig" id="g_${id}"><span>+65</span><input id="${id}" inputmode="numeric" maxlength="8" placeholder="${label}" value="${esc(D[id])}"></div><div class="err">Enter a valid 8-digit number</div></div>`;
+  app.innerHTML = `
+  <button class="back" id="d_back">← Back to Donation</button>${stepBar(2)}
+  <div class="card"><h2>Your Donation</h2>
+    <table class="sum"><tr><td>Service</td><td>${esc(D.service)}</td></tr>${D.mode ? `<tr><td>Payment type</td><td>${MODE_LABEL[D.mode]}</td></tr>` : ''}<tr class="t"><td>Amount</td><td>${sgd(D.amount)}</td></tr></table></div>
   <div class="card"><h2>Personal Details</h2><div class="grid">
     ${f('name', 'Name', 1, 'Name')}${f('email', 'Email ID', 1, 'Email Address', 'type="email"')}
     ${phone('mobile', 'Mobile Number', 1)}${phone('office', 'Office Mobile', 0)}
@@ -57,29 +108,15 @@ function viewDonation() {
     ${f('country', 'Country', 0, 'Country')}${f('postal', 'Postal Code', 0, 'Postal Code')}
   </div><div class="f"><label for="remark">Remark</label><textarea id="remark" placeholder="Remark">${esc(D.remark)}</textarea></div></div>
   <div class="card"><div class="terms">Terms and Conditions</div><div class="terms-box" id="t_status">${D.termsAccepted ? '✓ You have read and accepted the Terms and Conditions.' : 'Please read the Terms and Conditions before you proceed to payment.'}</div>
-    <button type="button" class="btn ghost" id="t_view" style="margin-top:12px">View Terms and Conditions</button></div>
+    <button type="button" class="btn ghost" id="t_view" style="margin-top:12px;${D.termsAccepted ? 'display:none' : ''}">View Terms and Conditions</button></div>
   <div class="card" id="proceed_card" style="${D.termsAccepted ? '' : 'display:none'}"><button class="btn" id="proceed">Proceed to Payment</button></div>`;
 
+  $('#d_back').onclick = () => { collect(); go('/'); };
   $('#t_view').onclick = openTerms;
-  $('#login_toggle').onchange = e => {
-    ADMIN.loginAboveLimit = e.target.checked;
-    try { localStorage.setItem('loginAboveLimit', ADMIN.loginAboveLimit ? '1' : '0'); } catch (err) { }
-    $('#limit_note').style.display = !USER && ADMIN.loginAboveLimit ? '' : 'none';
-    $('#login_mode').textContent = ADMIN.loginAboveLimit ? 'With Sign-in' : 'Without Sign-in';
-  };
-
-  $('#category').onchange = e => { D.category = e.target.value; D.service = SERVICES[D.category][0]; viewDonation(); };
-  $('#service').onchange = e => { D.service = e.target.value; };
-  const amt = $('#amount');
-  const sync = () => document.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c.dataset.a === String(amt.value)));
-  document.querySelectorAll('.chip').forEach(c => { c.onclick = () => { amt.value = c.dataset.a; sync(); }; });
-  amt.oninput = sync; sync();
-
   $('#proceed').onclick = () => {
-    ['amount', 'name', 'email', 'mobile', 'office', 'nric', 'block', 'unit', 'street', 'country', 'postal', 'remark'].forEach(k => { D[k] = $('#' + k).value.trim(); });
+    collect();
     const mark = (sel, isBad) => { $(sel).classList.toggle('bad', isBad); return isBad; };
     const results = [
-      mark('#g_amount', !(parseFloat(D.amount) >= 0.01)),
       mark('#name', !D.name),
       mark('#email', !/^\S+@\S+\.\S+$/.test(D.email)),
       mark('#g_mobile', !/^\d{8}$/.test(D.mobile)),
@@ -87,9 +124,20 @@ function viewDonation() {
     ];
     if (results.some(Boolean)) { $('.bad').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
     E.amount = D.amount;
-    if (needsLogin(D.amount)) return requireLogin(openChoice);
-    openChoice();
+    if (!D.mode) return openChoice(true);
+    startPayment();
   };
+}
+function startPayment() { if (D.mode === 'recurring') openEgiro(); else go('/payment'); }
+
+/* ---------- Popup: amount is above the guest limit -> Continue goes to Sign In, then back here ---------- */
+function askLogin() {
+  showModal(`<div class="signin-pop">
+    <h3><span class="sp-ic">🔒</span>Sign in required</h3>
+    <p>You have entered <b class="nw">${sgd(D.amount)}</b>, which is above <span class="nw">${sgd(ADMIN.guestMaxAmount)}</span>. Please sign in to continue.</p>
+    <button class="btn" id="a_login">Continue</button>
+  </div>`, 'sm');
+  $('#a_login').onclick = () => { closeModal(); requireLogin('form'); };
 }
 
 /* ---------- Terms and Conditions popup: Continue unlocks "Proceed to Payment" ---------- */
@@ -109,24 +157,88 @@ function openTerms() {
     D.termsAccepted = true;
     closeModal();
     $('#t_status').textContent = '✓ You have read and accepted the Terms and Conditions.';
+    $('#t_view').style.display = 'none'; // terms accepted: only "Proceed to Payment" is shown now
     $('#proceed_card').style.display = '';
     $('#proceed_card').scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
 }
 
 /* ---------- Sign in (required for donations above the guest limit) ---------- */
+let loginTab = 'signin'; // 'signin' | 'guest'
+/* Guest OTP (demo: the code is generated here and shown on screen instead of sent by SMS) */
+const OTP = { sent: false, code: '', email: '', mobile: '', resendAt: 0, iv: null };
+function sendOtp() { OTP.code = '1234'; OTP.sent = true; OTP.resendAt = Date.now() + 30000; }
 function viewLogin() {
   if (USER || !afterLogin) return go('/');
+  const max = sgd(ADMIN.guestMaxAmount), guest = loginTab === 'guest';
   app.innerHTML = `
   <button class="back" onclick="cancelLogin()">← Back to donation</button>
   <div class="card" style="max-width:460px;margin:0 auto">
+    <div class="seg" role="tablist">
+      <button type="button" class="${guest ? '' : 'on'}" data-tab="signin">Sign In</button>
+      <button type="button" class="${guest ? 'on' : ''}" data-tab="guest">Guest</button>
+    </div>
+    ${guest ? `
+    <h1>Continue as Guest</h1>
+    <p class="sub" style="margin-bottom:16px">Guests can donate up to ${max}.${+D.amount > ADMIN.guestMaxAmount ? ` Your amount of <b>${sgd(D.amount)}</b> will be changed to ${max}.` : ''}</p>
+    ${!OTP.sent ? `
+    <div class="f"><label for="g_email">Email ID<i>*</i></label><input id="g_email" type="email" placeholder="Email Address" value="${esc(OTP.email || D.email)}"><div class="err">Enter a valid email</div></div>
+    <div class="f"><label for="g_mob">Mobile Number<i>*</i></label><div class="ig" id="g_mobgrp"><span>+65</span><input id="g_mob" inputmode="numeric" maxlength="8" placeholder="Mobile Number" value="${esc(OTP.mobile || D.mobile)}"></div><div class="err">Enter a valid 8-digit number</div></div>
+    <button class="btn" id="g_send">Send OTP</button>` : `
+    <p class="otp-to">Enter the 4-digit OTP sent to <b>+65 ${OTP.mobile.slice(0, 4)} ${OTP.mobile.slice(4)}</b> · <a id="g_edit">Change</a></p>
+    <div class="f"><label for="g_otp">OTP<i>*</i></label><input id="g_otp" class="otp" inputmode="numeric" maxlength="4" autocomplete="one-time-code" placeholder="••••"><div class="err" id="g_otperr">Incorrect OTP. Please try again.</div></div>
+    <div class="note" style="margin:0 0 14px">Demo only: your OTP is <b>${OTP.code}</b></div>
+    <button class="btn" id="l_guest">Verify &amp; Continue as Guest</button>
+    <p class="sub center" style="margin-top:12px" id="g_resend"></p>`}` : `
     <h1>Sign In</h1>
-    <p class="sub" style="margin-bottom:16px">Your donation of <b>${sgd(D.amount)}</b> is above the guest limit of ${sgd(ADMIN.guestMaxAmount)}. Please sign in to continue. Your donation details are saved.</p>
+    <p class="sub" style="margin-bottom:16px">${needsLogin(D.amount)
+      ? `Your donation of <b>${sgd(D.amount)}</b> is above the guest limit of ${max}. Please sign in to continue.`
+      : 'Sign in to donate any amount.'}</p>
     <div class="f"><label for="l_email">Email ID<i>*</i></label><input id="l_email" type="email" placeholder="Email Address" value="${esc(D.email)}"><div class="err">Enter a valid email</div></div>
     <div class="f"><label for="l_pwd">Password<i>*</i></label><input id="l_pwd" type="password" placeholder="Password"><div class="err">Password is required</div></div>
     <button class="btn" id="l_go">Sign In &amp; Continue</button>
-    <p class="sub center" style="margin-top:12px">New here? <a href="#/login" onclick="return false">Register</a> (demo) · or <a href="#/" onclick="cancelLogin();return false">change the amount to ${sgd(ADMIN.guestMaxAmount)} or less</a> to donate as a guest.</p>
+    <p class="sub center" style="margin-top:12px">New here? <a href="#/login" onclick="return false">Register</a> (demo)</p>`}
   </div>`;
+  document.querySelectorAll('.seg button').forEach(b => { b.onclick = () => { if (loginTab !== b.dataset.tab) { loginTab = b.dataset.tab; viewLogin(); } }; });
+  if (guest) {
+    if (!OTP.sent) {
+      $('#g_mob').oninput = e => { e.target.value = e.target.value.replace(/\D/g, ''); };
+      $('#g_send').onclick = () => {
+        const email = $('#g_email').value.trim(), mob = $('#g_mob').value.trim();
+        const badEmail = !/^\S+@\S+\.\S+$/.test(email), badMob = !/^\d{8}$/.test(mob);
+        $('#g_email').classList.toggle('bad', badEmail);
+        $('#g_mobgrp').classList.toggle('bad', badMob);
+        if (badEmail || badMob) return;
+        Object.assign(OTP, { email, mobile: mob }); sendOtp(); viewLogin();
+      };
+      return;
+    }
+    const otpEl = $('#g_otp');
+    otpEl.oninput = () => { otpEl.value = otpEl.value.replace(/\D/g, ''); otpEl.classList.remove('bad'); $('#g_otperr').style.display = ''; };
+    otpEl.focus();
+    $('#g_edit').onclick = () => { OTP.sent = false; viewLogin(); };
+    // resend countdown
+    const tickResend = () => {
+      const el = $('#g_resend'); if (!el) return clearInterval(OTP.iv);
+      const left = Math.ceil((OTP.resendAt - Date.now()) / 1000);
+      if (left > 0) { el.textContent = `Resend OTP in ${left}s`; return; }
+      clearInterval(OTP.iv);
+      el.innerHTML = `Didn't get it? <a id="g_again">Resend OTP</a>`;
+      $('#g_again').onclick = () => { sendOtp(); viewLogin(); };
+    };
+    clearInterval(OTP.iv); tickResend(); OTP.iv = setInterval(tickResend, 1000);
+    // verified guest: keep email + mobile, cap the amount at the guest limit, back to the donation form
+    $('#l_guest').onclick = () => {
+      if (otpEl.value !== OTP.code) { otpEl.classList.add('bad'); $('#g_otperr').style.display = 'block'; return; }
+      clearInterval(OTP.iv);
+      D.email = OTP.email; D.mobile = OTP.mobile; afterLogin = null; loginTab = 'signin';
+      Object.assign(OTP, { sent: false, code: '', email: '', mobile: '' });
+      if (+D.amount > ADMIN.guestMaxAmount) { D.amount = String(ADMIN.guestMaxAmount); E.amount = D.amount; }
+      save(); go('/');
+      setTimeout(() => { const a = $('#amount'); if (a) { a.scrollIntoView({ behavior: 'smooth', block: 'center' }); a.focus(); } }, 50);
+    };
+    return;
+  }
   $('#l_go').onclick = () => {
     const email = $('#l_email').value.trim(), pwd = $('#l_pwd').value;
     const badEmail = !/^\S+@\S+\.\S+$/.test(email);
@@ -134,35 +246,74 @@ function viewLogin() {
     $('#l_pwd').classList.toggle('bad', !pwd);
     if (badEmail || !pwd) return;
     USER = { email, name: D.name || email.split('@')[0] };
+    if (!D.email) D.email = email;
     renderNav();
-    const next = afterLogin; afterLogin = null;
-    go('/'); setTimeout(next, 50); // back to the form, then reopen the step the donor was on
+    const next = afterLogin; afterLogin = null; save();
+    // back to the same donation page with the saved values, then resume the step the donor was on
+    if (next === 'payment') return go('/payment');
+    go('/');
+    setTimeout(() => {
+      if (next === 'egiro') return openEgiro();
+      const a = $('#amount'); if (a) a.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 50);
   };
 }
-window.cancelLogin = () => { afterLogin = null; go('/'); };
+window.cancelLogin = () => { afterLogin = null; save(); go('/'); };
+/* Header: "Sign In" when signed out; "Hi, <name>" + "Sign Out" when signed in. */
 function renderNav() {
   const signIn = [...document.querySelectorAll('nav a')].find(a => a.dataset.signin || a.textContent === 'Sign In');
   if (!signIn) return;
   signIn.dataset.signin = '1';
   signIn.textContent = USER ? `Hi, ${USER.name}` : 'Sign In';
+  signIn.href = '#/login';
+  signIn.style.cursor = USER ? 'default' : 'pointer';
+  signIn.onclick = e => { e.preventDefault(); if (USER) return; collect(); requireLogin('form'); };
+  let out = document.getElementById('nav_signout');
+  if (!out) {
+    out = document.createElement('a');
+    out.id = 'nav_signout'; out.href = '#/'; out.textContent = 'Sign Out';
+    out.onclick = e => { e.preventDefault(); signOut(); };
+    signIn.after(out);
+  }
+  out.style.display = USER ? '' : 'none';
+}
+function signOut() {
+  collect(); USER = null; afterLogin = null; save(); renderNav();
+  if ((location.hash.slice(1) || '/') === '/') viewDonation(); else go('/'); // back to the form as a guest, details kept
 }
 
 /* ---------- Popup 1: choose payment type ---------- */
-function showModal(html) {
-  modal.innerHTML = `<div class="ov"><div class="modal"><button class="x" aria-label="Close">×</button>${html}</div></div>`;
+function showModal(html, size = '') {
+  modal.innerHTML = `<div class="ov"><div class="modal ${size}"><button class="x" aria-label="Close">×</button>${html}</div></div>`;
   $('.x', modal).onclick = closeModal;
   $('.ov', modal).onclick = e => { if (e.target.classList.contains('ov')) closeModal(); };
 }
 function closeModal() { modal.innerHTML = ''; }
-function openChoice() {
-  showModal(`<h3>Choose how you'd like to donate</h3><p class="sub">Donating ${sgd(D.amount)} to ${esc(D.service)}</p>
+/* Opened from the header "Donation" link (and from Proceed if no type was picked yet).
+   proceed = true: carry straight on to payment after the choice. */
+function openChoice(proceed = false) {
+  const on = m => D.mode === m ? ' on' : '';
+  showModal(`<h3>Choose how you'd like to donate</h3><p class="sub">${+D.amount > 0 ? `Donating ${sgd(D.amount)} to ` : 'Donating to '}${esc(D.service)}</p>
   <div class="opts">
-    <button class="opt" id="onetime"><span class="ic">💳</span><span><b>One-time payment</b><small>Pay once using PayNow or eNETS (debit/credit card).</small></span></button>
-    <button class="opt" id="recurring"><span class="ic">🔁</span><span><b>Recurring payment by eGIRO<span class="tag">Monthly auto-debit</span></b><small>Approve a standing instruction at your bank. Donate automatically every month. No money is taken today.</small></span></button>
+    <button class="opt${on('onetime')}" id="onetime"><span class="ic">💳</span><span><b>One-time donation</b><small>Pay once using PayNow or eNETS (debit/credit card).</small></span></button>
+    <button class="opt${on('recurring')}" id="recurring"><span class="ic">🔁</span><span><b>Recurring donation by eGIRO<span class="tag">Monthly auto-debit</span></b><small>Approve a standing instruction at your bank. Donate automatically every month. No money is taken today.</small></span></button>
   </div>`);
-  $('#onetime').onclick = () => { closeModal(); go('/payment'); };
-  $('#recurring').onclick = openEgiro;
+  const pick = m => {
+    D.mode = m; save(); closeModal();
+    if (proceed) return startPayment();
+    // show the donation form with the chosen type, keeping anything already typed
+    if ((location.hash.slice(1) || '/') !== '/') return go('/');
+    viewDonation();
+    const a = $('#amount'); if (a) { a.scrollIntoView({ behavior: 'smooth', block: 'center' }); a.focus(); }
+  };
+  $('#onetime').onclick = () => pick('onetime');
+  $('#recurring').onclick = () => pick('recurring');
 }
+document.getElementById('nav_donation').onclick = e => {
+  e.preventDefault();
+  if ((location.hash.slice(1) || '/') === '/') { collect(); openChoice(); }
+  else { go('/'); setTimeout(() => openChoice(), 50); }
+};
 
 /* ---------- Popup 2: eGIRO details ---------- */
 function openEgiro() {
@@ -184,7 +335,7 @@ function openEgiro() {
   const amtEl = $('#e_amt');
   amtEl.oninput = () => { amtEl.value = amtEl.value.replace(/[^\d.]/g, '').replace(/^(\d*\.?\d{0,2}).*$/, '$1'); amtEl.classList.remove('bad'); };
   amtEl.onfocus = () => amtEl.select();
-  $('#e_back').onclick = openChoice;
+  $('#e_back').onclick = () => openChoice(true);
   $('#e_go').onclick = () => {
     E.amount = $('#e_amt').value; E.day = +$('#e_day').value; E.end = $('#e_ey').value + '-' + String($('#e_em').value).padStart(2, '0');
     const endOk = new Date(E.end + '-28') > new Date();
@@ -195,7 +346,7 @@ function openEgiro() {
     $('#e_cerr').style.display = ok ? 'none' : 'block';
     if (!E.bank || !ok || !(+E.amount > 0) || !endOk) return;
     // the monthly amount can be raised here, so check the guest limit again
-    if (needsLogin(E.amount)) { closeModal(); return requireLogin(openEgiro); }
+    if (needsLogin(E.amount)) { closeModal(); return requireLogin('egiro'); }
     closeModal(); E.ref = ref('EG'); go('/bank');
   };
 }
@@ -206,14 +357,14 @@ function summary() {
 }
 function guard() {
   if (!D.amount || !D.name) { go('/'); return false; }
-  if (needsLogin(D.amount)) { requireLogin(() => go('/payment')); return false; }
+  if (needsLogin(D.amount)) { requireLogin('payment'); return false; }
   return true;
 }
 const stepper = n => `<div class="steps"><div class="${n > 1 ? 'done' : 'on'}" data-n="1">Details</div><div class="${n === 2 ? 'on' : ''}" data-n="2">Payment</div><div data-n="3">Done</div></div>`;
 let method = 'PayNow';
 function viewPayment() {
   if (!guard()) return;
-  app.innerHTML = `<button class="back" onclick="go('/')">← Edit donation</button>${stepper(2)}
+  app.innerHTML = `<button class="back" onclick="go('/details')">← Edit details</button>${stepper(2)}
   <div class="card"><h2>Order Summary</h2>${summary()}</div>
   <div class="card"><h2>Payment Method</h2><div class="pm">
     <label class="${method === 'PayNow' ? 'on' : ''}"><input type="radio" name="pm" value="PayNow" ${method === 'PayNow' ? 'checked' : ''}><span>PayNow<small>Scan QR to pay</small></span></label>
@@ -306,13 +457,14 @@ function viewReturn() {
 }
 window.retryEgiro = () => { E.status = ''; go('/'); setTimeout(openEgiro, 50); };
 window.resetAll = () => {
-  Object.assign(D, { amount: '', name: '', email: '', mobile: '', office: '', nric: '', block: '', unit: '', street: '', postal: '', remark: '', termsAccepted: false });
+  Object.assign(D, { mode: '', amount: '', name: '', email: '', mobile: '', office: '', nric: '', block: '', unit: '', street: '', postal: '', remark: '', termsAccepted: false });
   E.end = ''; E.status = ''; go('/');
 };
 window.go = go;
 
 /* ---------- router ---------- */
-const routes = { '/': viewDonation, '/login': viewLogin, '/payment': viewPayment, '/paynow': viewPayNow, '/enets': viewEnets, '/success': viewSuccess, '/bank': viewBank, '/egiro-return': viewReturn };
-function route() { closeModal(); const p = location.hash.slice(1) || '/'; (routes[p] || viewDonation)(); window.scrollTo(0, 0); }
+const routes = { '/': viewDonation, '/details': viewDetails, '/login': viewLogin, '/payment': viewPayment, '/paynow': viewPayNow, '/enets': viewEnets, '/success': viewSuccess, '/bank': viewBank, '/egiro-return': viewReturn };
+function route() { closeModal(); save(); const p = location.hash.slice(1) || '/'; (routes[p] || viewDonation)(); window.scrollTo(0, 0); }
 window.addEventListener('hashchange', route);
+renderNav();
 route();
