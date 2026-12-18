@@ -19,7 +19,12 @@ const STORE = 'heb_donation';
 const save = () => { try { sessionStorage.setItem(STORE, JSON.stringify({ D, E, USER, afterLogin })); } catch (e) { } };
 try {
   const s = JSON.parse(sessionStorage.getItem(STORE) || 'null');
-  if (s) { Object.assign(D, s.D); Object.assign(E, s.E); USER = s.USER || null; afterLogin = s.afterLogin || null; }
+  if (s) {
+    USER = s.USER || null; // stay signed in for the session
+    // bring back the entered values only when the donor is part-way through signing in;
+    // any other fresh load starts with an empty form (no default amount)
+    if (s.afterLogin && !USER) { Object.assign(D, s.D); Object.assign(E, s.E); afterLogin = s.afterLogin; }
+  }
 } catch (e) { }
 window.addEventListener('beforeunload', save);
 const needsLogin = amount => !USER && +amount > ADMIN.guestMaxAmount;
@@ -58,7 +63,9 @@ function viewDonation() {
   <div class="card"><h2>Donation Amount</h2>
     <div class="quick">${[10, 50, 100, 200, 500].map(a => `<button type="button" class="chip" data-a="${a}">SGD ${a}</button>`).join('')}</div>
     <div class="f"><label>Enter your amount (Minimum SGD 0.01)<i>*</i></label><div class="ig" id="g_amount"><span>SGD</span><input id="amount" type="number" min="0.01" step="0.01" placeholder="Amount" value="${esc(D.amount)}"></div><div class="err">Enter an amount of at least SGD 0.01</div></div>
-    <div class="note" id="limit_note" style="margin:12px 0 0">Donate up to ${sgd(ADMIN.guestMaxAmount)} as a guest. For amounts above ${sgd(ADMIN.guestMaxAmount)}, you will be asked to sign in.</div>
+    <div class="note${USER ? ' ok' : ''}" id="limit_note" style="margin:12px 0 0">${USER
+      ? (USER.guest ? `✓ Verified as guest (<b>+65 ${esc(USER.mobile)}</b>). You can donate any amount.` : `✓ You are signed in as <b>${esc(USER.email)}</b>. You can donate any amount.`)
+      : `Donate up to ${sgd(ADMIN.guestMaxAmount)} as a guest. For amounts above ${sgd(ADMIN.guestMaxAmount)}, you will be asked to sign in.`}</div>
   </div>
   <div class="card"><button class="btn" id="next">Next</button></div>`;
 
@@ -173,7 +180,7 @@ function viewLogin() {
     </div>
     ${guest ? `
     <h1>Continue as Guest</h1>
-    <p class="sub" style="margin-bottom:16px">Guests can donate up to ${max}.${+D.amount > ADMIN.guestMaxAmount ? ` Your amount of <b>${sgd(D.amount)}</b> will be changed to ${max}.` : ''}</p>
+    <p class="sub" style="margin-bottom:16px">Verify your mobile number with an OTP to continue${+D.amount > 0 ? ` with your donation of <b>${sgd(D.amount)}</b>` : ''}.</p>
     ${!OTP.sent ? `
     <div class="f"><label for="g_email">Email ID<i>*</i></label><input id="g_email" type="email" placeholder="Email Address" value="${esc(OTP.email || D.email)}"><div class="err">Enter a valid email</div></div>
     <div class="f"><label for="g_mob">Mobile Number<i>*</i></label><div class="ig" id="g_mobgrp"><span>+65</span><input id="g_mob" inputmode="numeric" maxlength="8" placeholder="Mobile Number" value="${esc(OTP.mobile || D.mobile)}"></div><div class="err">Enter a valid 8-digit number</div></div>
@@ -220,15 +227,14 @@ function viewLogin() {
       $('#g_again').onclick = () => { sendOtp(); viewLogin(); };
     };
     clearInterval(OTP.iv); tickResend(); OTP.iv = setInterval(tickResend, 1000);
-    // verified guest: keep email + mobile, cap the amount at the guest limit, back to the donation form
+    // verified guest (OTP): treated like a signed-in donor, the entered amount is kept
     $('#l_guest').onclick = () => {
       if (otpEl.value !== OTP.code) { otpEl.classList.add('bad'); $('#g_otperr').style.display = 'block'; return; }
       clearInterval(OTP.iv);
-      D.email = OTP.email; D.mobile = OTP.mobile; afterLogin = null; loginTab = 'signin';
+      D.email = OTP.email; D.mobile = OTP.mobile; loginTab = 'signin';
+      const user = { email: OTP.email, mobile: OTP.mobile, name: 'Guest', guest: true };
       Object.assign(OTP, { sent: false, code: '', email: '', mobile: '' });
-      if (+D.amount > ADMIN.guestMaxAmount) { D.amount = String(ADMIN.guestMaxAmount); E.amount = D.amount; }
-      save(); go('/');
-      setTimeout(() => { const a = $('#amount'); if (a) { a.scrollIntoView({ behavior: 'smooth', block: 'center' }); a.focus(); } }, 50);
+      finishLogin(user);
     };
     return;
   }
@@ -238,18 +244,22 @@ function viewLogin() {
     $('#l_email').classList.toggle('bad', badEmail);
     $('#l_pwd').classList.toggle('bad', !pwd);
     if (badEmail || !pwd) return;
-    USER = { email, name: D.name || email.split('@')[0] };
-    if (!D.email) D.email = email;
-    renderNav();
-    const next = afterLogin; afterLogin = null; save();
-    // back to the same donation page with the saved values, then resume the step the donor was on
-    if (next === 'payment') return go('/payment');
-    go('/');
-    setTimeout(() => {
-      if (next === 'egiro') return openEgiro();
-      const a = $('#amount'); if (a) a.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }, 50);
+    finishLogin({ email, name: D.name || email.split('@')[0] });
   };
+}
+/* Signed in (or verified as guest): back to the same donation page with the saved values,
+   then resume the step the donor was on. */
+function finishLogin(user) {
+  USER = user;
+  if (!D.email) D.email = user.email;
+  renderNav();
+  const next = afterLogin; afterLogin = null; save();
+  if (next === 'payment') return go('/payment');
+  go('/');
+  setTimeout(() => {
+    if (next === 'egiro') return openEgiro();
+    const a = $('#amount'); if (a) a.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, 50);
 }
 window.cancelLogin = () => { afterLogin = null; save(); go('/'); };
 /* Header: "Sign In" when signed out; "Hi, <name>" + "Sign Out" when signed in. */

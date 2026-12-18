@@ -162,3 +162,4 @@ header.open .menu-btn span:nth-child(3){transform:translateY(-7px) rotate(-45deg
   nav a{padding:14px 20px;font-size:14px;border-top:1px solid rgba(255,255,255,.15)}
   nav a:hover{background:rgba(0,0,0,.12)}
 }
+.note.ok{background:#eaf6ed;border-color:#bfe3c8;color:#1e6b34}
