@@ -91,7 +91,7 @@ function viewDetails() {
   if (needsLogin(D.amount)) { go('/'); return setTimeout(askLogin, 50); }
   // terms must be accepted every time this form opens: "View Terms" first, "Proceed to Payment" only after Continue
   D.termsAccepted = false; save();
-  const isSignedIn = !!USER && !USER.guest;
+  const showAddressFields = !!USER;
   const f = (id, label, req, ph, extra = '') => `<div class="f"><label for="${id}">${label}${req ? '<i>*</i>' : ''}</label><input id="${id}" placeholder="${ph}" value="${esc(D[id])}" ${extra}><div class="err">${id === 'name' ? 'Name is required' : 'Enter a valid email'}</div></div>`;
   const phone = (id, label, req) => `<div class="f"><label>${label}${req ? '<i>*</i>' : ''}</label><div class="ig" id="g_${id}"><span>+65</span><input id="${id}" inputmode="numeric" maxlength="8" placeholder="${label}" value="${esc(D[id])}"></div><div class="err">Enter a valid 8-digit number</div></div>`;
   app.innerHTML = `
@@ -101,24 +101,28 @@ function viewDetails() {
   <div class="card"><h2>Personal Details</h2><div class="grid">
     ${f('name', 'Name', 1, 'Name')}${f('email', 'Email ID', 1, 'Email Address', 'type="email"')}
     ${phone('mobile', 'Mobile Number', 1)}
-    ${isSignedIn ? f('block', 'Block', 0, 'Block') +
+    ${showAddressFields ? f('block', 'Block', 0, 'Block') +
       f('unit', 'Unit', 0, 'Unit') + f('street', 'Street', 0, 'Street') +
       f('country', 'Country', 0, 'Country') + f('postal', 'Postal Code', 0, 'Postal Code') : ''}
-  </div><div class="f"><label for="remark">Remark</label><textarea id="remark" placeholder="Remark">${esc(D.remark)}</textarea></div></div>
+  </div>${showAddressFields ? '<div class="f"><label for="remark">Remark</label><textarea id="remark" placeholder="Remark">' + esc(D.remark) + '</textarea></div>' : ''}</div>
   <div class="card" id="terms_card" style="${D.termsAccepted ? 'display:none' : ''}"><button type="button" class="btn ghost" id="t_view">View Terms and Conditions</button></div>
   <div class="card" id="proceed_card" style="${D.termsAccepted ? '' : 'display:none'}"><button class="btn" id="proceed">Proceed to Payment</button></div>`;
 
   $('#d_back').onclick = () => { collect(); go('/'); };
-  $('#t_view').onclick = openTerms;
-  $('#proceed').onclick = () => {
+  const validateDetails = () => {
     collect();
     const mark = (sel, isBad) => { $(sel).classList.toggle('bad', isBad); return isBad; };
-    const results = [
+    const invalid = [
       mark('#name', !D.name),
       mark('#email', !/^\S+@\S+\.\S+$/.test(D.email)),
       mark('#g_mobile', !/^\d{8}$/.test(D.mobile)),
-    ];
-    if (results.some(Boolean)) { $('.bad').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+    ].some(Boolean);
+    if (invalid) { $('.bad').scrollIntoView({ behavior: 'smooth', block: 'center' }); return false; }
+    return true;
+  };
+  $('#t_view').onclick = () => { if (validateDetails()) openTerms(); };
+  $('#proceed').onclick = () => {
+    if (!validateDetails()) return;
     E.amount = D.amount;
     if (!D.mode) return openChoice(true);
     startPayment();
