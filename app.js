@@ -61,7 +61,6 @@ function viewDonation() {
     <div class="f"><label>Donation Service<i>*</i></label><select id="service">${SERVICES[D.category].map(s => `<option ${s === D.service ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
   </div><div style="height:24px"></div></div>
   <div class="card"><h2>Donation Amount</h2>
-    <div class="quick">${[10, 50, 100, 200, 500].map(a => `<button type="button" class="chip" data-a="${a}">SGD ${a}</button>`).join('')}</div>
     <div class="f"><label>Enter your amount (Minimum SGD 0.01)<i>*</i></label><div class="ig" id="g_amount"><span>SGD</span><input id="amount" type="number" min="0.01" step="0.01" placeholder="Amount" value="${esc(D.amount)}"></div><div class="err">Enter an amount of at least SGD 0.01</div></div>
     <div class="note${USER ? ' ok' : ''}" id="limit_note" style="margin:12px 0 0">${USER
       ? (USER.guest ? `✓ Verified as guest (<b>+65 ${esc(USER.mobile)}</b>). You can donate any amount.` : `✓ You are signed in as <b>${esc(USER.email)}</b>. You can donate any amount.`)
@@ -73,10 +72,8 @@ function viewDonation() {
   $('#category').onchange = e => { collect(); D.category = e.target.value; D.service = SERVICES[D.category][0]; viewDonation(); };
   $('#service').onchange = e => { D.service = e.target.value; save(); };
   const amt = $('#amount');
-  const sync = () => document.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c.dataset.a === String(amt.value)));
-  document.querySelectorAll('.chip').forEach(c => { c.onclick = () => { amt.value = c.dataset.a; sync(); collect(); }; });
-  amt.oninput = () => { sync(); $('#g_amount').classList.remove('bad'); };
-  amt.onchange = collect; sync();
+  amt.oninput = () => $('#g_amount').classList.remove('bad');
+  amt.onchange = collect;
 
   // the amount is checked only when Next is clicked
   $('#next').onclick = () => {
@@ -94,6 +91,7 @@ function viewDetails() {
   if (needsLogin(D.amount)) { go('/'); return setTimeout(askLogin, 50); }
   // terms must be accepted every time this form opens: "View Terms" first, "Proceed to Payment" only after Continue
   D.termsAccepted = false; save();
+  const isSignedIn = !!USER && !USER.guest;
   const f = (id, label, req, ph, extra = '') => `<div class="f"><label for="${id}">${label}${req ? '<i>*</i>' : ''}</label><input id="${id}" placeholder="${ph}" value="${esc(D[id])}" ${extra}><div class="err">${id === 'name' ? 'Name is required' : 'Enter a valid email'}</div></div>`;
   const phone = (id, label, req) => `<div class="f"><label>${label}${req ? '<i>*</i>' : ''}</label><div class="ig" id="g_${id}"><span>+65</span><input id="${id}" inputmode="numeric" maxlength="8" placeholder="${label}" value="${esc(D[id])}"></div><div class="err">Enter a valid 8-digit number</div></div>`;
   app.innerHTML = `
@@ -102,13 +100,12 @@ function viewDetails() {
     <table class="sum"><tr><td>Service</td><td>${esc(D.service)}</td></tr>${D.mode ? `<tr><td>Payment type</td><td>${MODE_LABEL[D.mode]}</td></tr>` : ''}<tr class="t"><td>Amount</td><td>${sgd(D.amount)}</td></tr></table></div>
   <div class="card"><h2>Personal Details</h2><div class="grid">
     ${f('name', 'Name', 1, 'Name')}${f('email', 'Email ID', 1, 'Email Address', 'type="email"')}
-    ${phone('mobile', 'Mobile Number', 1)}${phone('office', 'Office Mobile', 0)}
-    ${f('nric', 'NRIC', 0, 'NRIC')}${f('block', 'Block', 0, 'Block')}
-    ${f('unit', 'Unit', 0, 'Unit')}${f('street', 'Street', 0, 'Street')}
-    ${f('country', 'Country', 0, 'Country')}${f('postal', 'Postal Code', 0, 'Postal Code')}
+    ${phone('mobile', 'Mobile Number', 1)}
+    ${isSignedIn ? f('block', 'Block', 0, 'Block') +
+      f('unit', 'Unit', 0, 'Unit') + f('street', 'Street', 0, 'Street') +
+      f('country', 'Country', 0, 'Country') + f('postal', 'Postal Code', 0, 'Postal Code') : ''}
   </div><div class="f"><label for="remark">Remark</label><textarea id="remark" placeholder="Remark">${esc(D.remark)}</textarea></div></div>
-  <div class="card"><div class="terms">Terms and Conditions</div><div class="terms-box" id="t_status">${D.termsAccepted ? '✓ You have read and accepted the Terms and Conditions.' : 'Please read the Terms and Conditions before you proceed to payment.'}</div>
-    <button type="button" class="btn ghost" id="t_view" style="margin-top:12px;${D.termsAccepted ? 'display:none' : ''}">View Terms and Conditions</button></div>
+  <div class="card" id="terms_card" style="${D.termsAccepted ? 'display:none' : ''}"><button type="button" class="btn ghost" id="t_view">View Terms and Conditions</button></div>
   <div class="card" id="proceed_card" style="${D.termsAccepted ? '' : 'display:none'}"><button class="btn" id="proceed">Proceed to Payment</button></div>`;
 
   $('#d_back').onclick = () => { collect(); go('/'); };
@@ -120,7 +117,6 @@ function viewDetails() {
       mark('#name', !D.name),
       mark('#email', !/^\S+@\S+\.\S+$/.test(D.email)),
       mark('#g_mobile', !/^\d{8}$/.test(D.mobile)),
-      mark('#g_office', !!D.office && !/^\d{8}$/.test(D.office)),
     ];
     if (results.some(Boolean)) { $('.bad').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
     E.amount = D.amount;
@@ -156,8 +152,7 @@ function openTerms() {
   $('#t_continue').onclick = () => {
     D.termsAccepted = true;
     closeModal();
-    $('#t_status').textContent = '✓ You have read and accepted the Terms and Conditions.';
-    $('#t_view').style.display = 'none'; // terms accepted: only "Proceed to Payment" is shown now
+    $('#terms_card').style.display = 'none'; // terms accepted: only "Proceed to Payment" is shown now
     $('#proceed_card').style.display = '';
     $('#proceed_card').scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
